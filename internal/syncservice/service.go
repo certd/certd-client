@@ -79,6 +79,10 @@ type CertdSetting struct {
 }
 
 func ParseCertdSetting(value string) (CertdSetting, error) {
+	if value == "" {
+		//未配置时，日志记录一下，否则会报解析json失败，不友好
+		return CertdSetting{}, fmt.Errorf("未配置 Certd 接口设置")
+	}
 	var setting CertdSetting
 	if err := json.Unmarshal([]byte(value), &setting); err != nil {
 		return CertdSetting{}, fmt.Errorf("解析 Certd 接口设置失败：%w", err)
