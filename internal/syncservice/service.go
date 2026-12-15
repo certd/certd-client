@@ -371,7 +371,7 @@ func (s *Service) completeDeployments(ctx context.Context, app storeRepo.TargetA
 	if len(deployed) == 0 {
 		return false
 	}
-	if restarter, supported := provider.(app_provider.CertificateRestarter); supported {
+	if restarter, supported := provider.(app_provider.CertificateRestarter); supported && !(app.AppType == "iis" && app.DisableIISRestart) {
 		if ctx.Err() != nil {
 			return true
 		}

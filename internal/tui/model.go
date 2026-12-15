@@ -725,6 +725,13 @@ func (m Model) updateServiceConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func iisRestartState(app storeRepo.TargetApp) string {
+	if app.DisableIISRestart {
+		return "关闭"
+	}
+	return "开启"
+}
+
 func (m Model) updateAppManagement(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if len(m.apps) == 0 {
 		if msg.String() == "esc" {
@@ -768,6 +775,25 @@ func (m Model) updateAppManagement(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.siteManageOffset = 0
 		m.screen = siteListScreen
 		m.status = fmt.Sprintf("查看应用站点：%s", m.managedApp.RootDir)
+		m.logInfo(m.status)
+	case "r":
+		app := &m.apps[m.appManageCursor]
+		if app.AppType != "iis" {
+			return m, nil
+		}
+		if m.repo == nil {
+			m.status = "数据库未初始化"
+			m.logInfo(m.status)
+			return m, nil
+		}
+		enabled := app.DisableIISRestart
+		if err := m.repo.SetIISRestartEnabled(app.ID, enabled); err != nil {
+			m.status = "更新 IIS 重启设置失败：" + err.Error()
+			m.logInfo(m.status)
+			return m, nil
+		}
+		app.DisableIISRestart = !enabled
+		m.status = "IIS 证书部署后重启：" + iisRestartState(*app)
 		m.logInfo(m.status)
 	case "d", "delete":
 		m.managedApp = m.apps[m.appManageCursor]
@@ -1196,6 +1222,12 @@ func (m Model) View() string {
 			rows = append(rows, "暂无已登记应用")
 		}
 		center = fmt.Sprintf("应用管理\n\n回车查看站点 · d 删除应用 · Esc 返回 · %s\n\n%s", tableWindowLabel(start, end, len(m.apps)), strings.Join(rows, "\n"))
+		if len(m.apps) > 0 && m.appManageCursor >= 0 && m.appManageCursor < len(m.apps) {
+			app := m.apps[m.appManageCursor]
+			if app.AppType == "iis" {
+				center = strings.Replace(center, "\n\n回车查看站点", "\n\nIIS 部署后重启："+iisRestartState(app)+"（r 切换）\n回车查看站点", 1)
+			}
+		}
 	case siteListScreen:
 		configWidth := siteConfigColumnWidth(width)
 		rows := []string{siteTableHeader(configWidth), siteTableSeparator(configWidth)}

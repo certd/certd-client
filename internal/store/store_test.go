@@ -309,3 +309,66 @@ func TestStoreDeletesApplicationAndItsSites(t *testing.T) {
 		t.Fatalf("expected sites to be deleted, got %#v", sites)
 	}
 }
+
+func TestIISRestartSettingPersistsAcrossRediscovery(t *testing.T) {
+	db, err := OpenDatabase("file:iis-restart-setting?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRepo := repo.NewTargetAppRepository(db)
+	app := repo.TargetApp{RootDir: t.TempDir(), AppType: "iis"}
+	if err := targetRepo.Add([]repo.TargetApp{app}); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := targetRepo.List()
+	if err != nil || len(apps) != 1 || apps[0].DisableIISRestart {
+		t.Fatalf("expected restart enabled by default: %#v, %v", apps, err)
+	}
+	if err := targetRepo.SetIISRestartEnabled(apps[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := targetRepo.Add([]repo.TargetApp{app}); err != nil {
+		t.Fatal(err)
+	}
+	apps, err = targetRepo.List()
+	if err != nil || len(apps) != 1 || !apps[0].DisableIISRestart {
+		t.Fatalf("expected restart disabled after rediscovery: %#v, %v", apps, err)
+	}
+	if err := targetRepo.SetIISRestartEnabled(apps[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	apps, err = targetRepo.List()
+	if err != nil || len(apps) != 1 || apps[0].DisableIISRestart {
+		t.Fatalf("expected restart enabled again: %#v, %v", apps, err)
+	}
+}
+
+func TestOpenDatabaseMigratesIISRestartSetting(t *testing.T) {
+	dsn := "file:legacy-iis-restart?mode=memory&cache=shared"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE target_app (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		root_dir TEXT NOT NULL,
+		app_type TEXT NOT NULL,
+		added_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		enabled NUMERIC NOT NULL DEFAULT true
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO target_app (root_dir, app_type, added_at, updated_at, enabled)
+		VALUES ('iis-root', 'iis', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenDatabase(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps, err := repo.NewTargetAppRepository(db).List()
+	if err != nil || len(apps) != 1 || apps[0].DisableIISRestart {
+		t.Fatalf("expected legacy IIS restart enabled: %#v, %v", apps, err)
+	}
+}

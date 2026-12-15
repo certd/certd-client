@@ -412,3 +412,42 @@ type fakeSettingsStore struct {
 }
 
 func (s fakeSettingsStore) GetSetting(string) (string, error) { return s.value, s.err }
+
+type fakeIISProvider struct {
+	fakeProvider
+	inspections int
+}
+
+func (p *fakeIISProvider) Type() string { return "iis" }
+
+func (p *fakeIISProvider) LocalCertificateExpiry(app_provider.Site) (time.Time, error) {
+	p.inspections++
+	if p.deployments == 0 {
+		return time.Time{}, nil
+	}
+	return time.Now().Add(48 * time.Hour), nil
+}
+
+func TestRunIISRestartSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled bool
+		restarts int
+	}{
+		{"default", false, 1},
+		{"disabled", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeSiteStore{sites: []storeRepo.AppSite{
+				{ID: 1, PrimaryDomain: "one.example.com", Https: true},
+				{ID: 2, PrimaryDomain: "two.example.com", Https: true},
+			}}
+			provider := &fakeIISProvider{}
+			service := New(store, app_provider.NewRegistry(provider), fakeClientFactory())
+			result := service.Run(context.Background(), []storeRepo.TargetApp{{ID: 10, AppType: "iis", DisableIISRestart: tc.disabled}}, Config{})
+			if provider.deployments != 2 || provider.restarts != tc.restarts || provider.inspections != 4 || result.Succeeded != 2 || len(result.Errors) != 0 {
+				t.Fatalf("unexpected IIS sync: provider=%#v result=%#v", provider, result)
+			}
+		})
+	}
+}

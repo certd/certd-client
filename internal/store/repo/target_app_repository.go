@@ -68,6 +68,21 @@ func (r *TargetAppRepository) Add(apps []TargetApp) error {
 	})
 }
 
+// SetIISRestartEnabled 保存 IIS 证书部署后的重启设置。
+func (r *TargetAppRepository) SetIISRestartEnabled(appId uint, enabled bool) error {
+	result := r.db.Model(&TargetApp{}).Where("id = ? AND app_type = ?", appId, "iis").Updates(map[string]any{
+		"disable_iis_restart": !enabled,
+		"updated_at":          time.Now(),
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 func (r *TargetAppRepository) List() ([]TargetApp, error) {
 	var apps []TargetApp
 	err := r.db.Model(&TargetApp{}).
