@@ -1356,3 +1356,36 @@ func TestUpdatePropagatesPanicToProgram(t *testing.T) {
 		t.Fatal("expected Update panic to propagate to main")
 	}
 }
+
+func TestApplicationManagementTogglesIISRestart(t *testing.T) {
+	db, err := store.OpenDatabase("file:tui-iis-restart?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := storeRepo.NewTargetAppRepository(db)
+	if err := repo.Add([]storeRepo.TargetApp{{RootDir: t.TempDir(), AppType: "iis"}}); err != nil {
+		t.Fatal(err)
+	}
+	model := NewModel(repo, nil, nil, testRegistry())
+	model.menuCursor = 2
+	model.width = 120
+	model.height = 40
+	updated, _ := model.updateHome(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if !strings.Contains(model.View(), "IIS 部署后重启：开启") {
+		t.Fatal("expected IIS restart enabled by default")
+	}
+	key := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}
+	updated, _ = model.updateAppManagement(key)
+	model = updated.(Model)
+	apps, err := repo.List()
+	if err != nil || len(apps) != 1 || !apps[0].DisableIISRestart || !strings.Contains(model.View(), "IIS 部署后重启：关闭") {
+		t.Fatalf("expected persisted disabled setting: %#v, %v", apps, err)
+	}
+	updated, _ = model.updateAppManagement(key)
+	model = updated.(Model)
+	apps, err = repo.List()
+	if err != nil || len(apps) != 1 || apps[0].DisableIISRestart {
+		t.Fatalf("expected restart enabled again: %#v, %v", apps, err)
+	}
+}
