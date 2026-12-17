@@ -59,6 +59,7 @@ func (provider IisProvider) ScanSites(app app_provider.App) ([]app_provider.Site
 	return provider.scanSites(app.RootDir)
 }
 
+// DeployCertificate 将 PFX 导入本机证书库并更新站点的 HTTPS 绑定。
 func (provider IisProvider) DeployCertificate(site app_provider.Site, certificate certd.Certificate) error {
 	if strings.TrimSpace(site.DeploymentName) == "" {
 		return fmt.Errorf("IIS 站点名称为空")
@@ -94,20 +95,21 @@ func (provider IisProvider) DeployCertificate(site app_provider.Site, certificat
 		}
 	}
 	escapedPath := strings.ReplaceAll(temporaryPath, "'", "''")
-	friendlyName := strings.TrimSpace(site.PrimaryDomain)
-	if friendlyName == "" {
-		friendlyName = "Certd Client"
+	expiry := "未知到期时间"
+	if !certificate.NotAfter.IsZero() {
+		expiry = certificate.NotAfter.UTC().Format("2006-01-02 15:04:05")
 	}
-	if certificate.NotAfter.IsZero() {
-		friendlyName += " 未知到期时间"
-	} else {
-		friendlyName += " " + certificate.NotAfter.UTC().Format("2006-01-02 15:04:05")
-	}
-	escapedFriendlyName := strings.ReplaceAll(friendlyName, "'", "''")
-	// Certd 返回的 PFX 使用空密码；显式传入空字符串。PowerShell $null 在部分
-	// Windows/.NET 版本中会被解释为无效密码并报“指定的网络密码不正确”。
+	// 未配置密码时显式传入空字符串，避免部分 Windows 版本将 $null 视为无效密码。
 	escapedPassword := strings.ReplaceAll(certificate.CertPassword, "'", "''")
-	importScript := fmt.Sprintf(`$ErrorActionPreference='Stop'; $path='%s'; $cert=New-Object System.Security.Cryptography.X509Certificates.X509Certificate2; $cert.Import($path, '%s', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet); $cert.FriendlyName='%s'; $store=New-Object System.Security.Cryptography.X509Certificates.X509Store('My','LocalMachine'); try { $store.Open('ReadWrite'); $store.Add($cert) } finally { $store.Close() }; $cert.Thumbprint`, escapedPath, escapedPassword, escapedFriendlyName)
+	// 友好名称属于证书，多个站点共用时统一使用证书主题的通用名称（CN）。
+	importScript := fmt.Sprintf(`$ErrorActionPreference='Stop'; $path='%s'; `+
+		`$cert=New-Object System.Security.Cryptography.X509Certificates.X509Certificate2; `+
+		`$cert.Import($path, '%s', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet); `+
+		`$subjectName=$cert.GetNameInfo('SimpleName', $false); `+
+		`if ([string]::IsNullOrWhiteSpace($subjectName)) { $subjectName='Certd Client' }; `+
+		`$cert.FriendlyName=$subjectName + ' %s'; `+
+		`$store=New-Object System.Security.Cryptography.X509Certificates.X509Store('My','LocalMachine'); `+
+		`try { $store.Open('ReadWrite'); $store.Add($cert) } finally { $store.Close() }; $cert.Thumbprint`, escapedPath, escapedPassword, expiry)
 	thumbprintOutput, err := runCommand("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", importScript)
 	if err != nil {
 		return commandError("读取 IIS 证书指纹失败", err, thumbprintOutput)
