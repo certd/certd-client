@@ -233,6 +233,28 @@ func TestDomainsFromBindingsSkipsUnsupportedAndInvalidDomains(t *testing.T) {
 	}
 }
 
+// 同一张证书部署到不同站点时，友好名称只取证书主题名称和到期时间。
+func TestDeployCertificateSharedFriendlyName(t *testing.T) {
+	certificate := certd.Certificate{PfxBase64: base64.StdEncoding.EncodeToString([]byte("pfx"))}
+	for _, domain := range []string{"www.example.com", "api.example.com"} {
+		var script string
+		provider := IisProvider{runCommand: func(_ string, args ...string) ([]byte, error) {
+			if script == "" {
+				script = args[len(args)-1]
+			}
+			return []byte("ABC123"), nil
+		}}
+		if err := provider.DeployCertificate(app_provider.Site{PrimaryDomain: domain, DeploymentName: domain}, certificate); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(script, domain) || !strings.Contains(script, "$cert.GetNameInfo('SimpleName', $false)") ||
+			!strings.Contains(script, "$cert.FriendlyName=$subjectName + ' 未知到期时间'") {
+			t.Fatalf("站点 %s 未按证书生成友好名称", domain)
+		}
+	}
+}
+
+// 验证导入带密码的 PFX 后按指纹更新绑定。
 func TestDeployCertificateImportsPfxAndUpdatesHttpsBinding(t *testing.T) {
 	iisRoot := filepath.Join(t.TempDir(), "inetsrv")
 	appCmdPath := filepath.Join(iisRoot, "appcmd.exe")
@@ -252,7 +274,7 @@ func TestDeployCertificateImportsPfxAndUpdatesHttpsBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) != 2 || !strings.Contains(commands[0], "X509Store") || !strings.Contains(commands[0], "LocalMachine") || !strings.Contains(commands[0], ".Import($path, 'pfx-secret',") || !strings.Contains(commands[0], "FriendlyName") || !strings.Contains(commands[0], "example.com 2026-08-09 12:34:56") || !strings.Contains(commands[1], "AddSslCertificate($cert.Thumbprint,'My')") || !strings.Contains(commands[1], "foreach ($binding in") || !strings.Contains(commands[1], "ABC123") {
+	if len(commands) != 2 || !strings.Contains(commands[0], "X509Store") || !strings.Contains(commands[0], "LocalMachine") || !strings.Contains(commands[0], ".Import($path, 'pfx-secret',") || !strings.Contains(commands[0], "FriendlyName") || !strings.Contains(commands[0], " 2026-08-09 12:34:56") || !strings.Contains(commands[1], "AddSslCertificate($cert.Thumbprint,'My')") || !strings.Contains(commands[1], "foreach ($binding in") || !strings.Contains(commands[1], "ABC123") {
 		t.Fatalf("unexpected IIS deployment commands: %#v", commands)
 	}
 	// IIS 原生配置方法（rscaext.xml）的 certificateHash 参数是字符串，
